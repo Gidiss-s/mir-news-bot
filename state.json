@@ -1,15 +1,18 @@
 {
   "start": 1797183760.564746,
   "seen": [
-    "c10962271c1e4b9532f088dc"
+    "c10962271c1e4b9532f088dc",
+    "87061cb07667f02dbf84f7ca"
   ],
   "titles": [
-    "Kazakhstan Joins Artemis Accords as NASA Reaches Record Signing Year"
+    "Kazakhstan Joins Artemis Accords as NASA Reaches Record Signing Year",
+    "Somali Airlines возобновила работу после 35-летнего перерыва"
   ],
   "published": [
-    "Казахстан присоединился к соглашениям Артемиды"
+    "Казахстан присоединился к соглашениям Артемиды",
+    "Национальный авиаперевозчик Сомали возобновил полеты спустя 35 лет"
   ],
   "day": "2026-12-13",
-  "count": 1,
-  "calls": 3
+  "count": 2,
+  "calls": 4
 }
