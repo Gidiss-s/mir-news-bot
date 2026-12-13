@@ -8,10 +8,13 @@ import feedparser
 STATE = Path('state.json')
 MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
 FEEDS = {
-    'UN News': 'https://news.un.org/feed/subscribe/en/news/all/rss.xml',
-    'NASA': 'https://www.nasa.gov/news-release/feed/',
-    'USGS': 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.atom',
-    'European Commission': 'https://ec.europa.eu/commission/presscorner/api/rss?language=en',
+    'ТАСС': 'https://tass.ru/rss/v2.xml',
+    'Коммерсантъ': 'https://www.kommersant.ru/RSS/news.xml',
+    'Интерфакс': 'https://www.interfax.ru/rss.asp',
+    'РИА Новости': 'https://ria.ru/export/rss2/archive/index.xml',
+    'Financial Times': 'https://www.ft.com/rss/home/international',
+    'Bloomberg': 'https://feeds.bloomberg.com/markets/news.rss',
+    'BBC News': 'https://feeds.bbci.co.uk/news/world/rss.xml',
 }
 
 def save(s):
@@ -39,7 +42,7 @@ def gemini(items):
               'Иначе верни JSON {"id":"ID записи","title":"заголовок на русском",'
               '"body":"1–3 коротких предложения на русском, только установленные факты"}. '
               'Не добавляй ссылки, комментарии, хештеги. Сохраняй атрибуцию заявлений. '
-              'Излагай факты своими словами. Записи: '+json.dumps(items, ensure_ascii=False))
+              'Излагай факты своими словами. Не копируй формулировки заголовков и текстов. Не выдавай заявления сторон за установленные факты. Не выбирай рекламные материалы и колонки мнений. Записи: '+json.dumps(items, ensure_ascii=False))
     r = requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent',
         headers={'x-goog-api-key':os.environ['GEMINI_API_KEY']},
         json={'contents':[{'parts':[{'text':prompt}]}], 'generationConfig':{'responseMimeType':'application/json','temperature':0.2}}, timeout=60)
@@ -56,7 +59,7 @@ def collect(s,now):
     items=[]
     for source,url in FEEDS.items():
         try:
-            r=requests.get(url,timeout=20,headers={'User-Agent':'MirNewsBot/1.0 RSS reader'})
+            r=requests.get(url,timeout=12,headers={'User-Agent':'MirNewsBot/1.1 RSS reader'})
             r.raise_for_status()
             feed=feedparser.parse(r.content)
             print(f'{source}: {len(feed.entries)} entries')
@@ -75,7 +78,11 @@ def collect(s,now):
                 items.append({'id':ident,'source':source,'title':title,'summary':clean(e.get('summary',''))[:650],'link':link,'age':age})
         except Exception as exc:
             print(f'{source}: {type(exc).__name__}')
-    return sorted(items,key=lambda x:x['age'])[:12]
+    # Keep up to three candidates per outlet before selecting globally.
+    balanced=[]
+    for source in FEEDS:
+        balanced.extend(sorted((x for x in items if x['source']==source),key=lambda x:x['age'])[:3])
+    return sorted(balanced,key=lambda x:x['age'])
 
 def main():
     now=time.time(); day=datetime.now(timezone.utc).date().isoformat()
