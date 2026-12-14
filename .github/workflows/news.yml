@@ -4,49 +4,86 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Preview without sending, or publish
+        description: Offline demo, live draft without posting, or publish
         type: choice
-        options: [preview, publish]
-        default: preview
+        options: [demo, preview, publish]
+        default: demo
   schedule:
     - cron: '7,22,37,52 * * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mir-news-bot
   cancel-in-progress: false
 
 jobs:
-  news:
+  preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'publish'
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          pip install -r requirements.txt
+      - run: python -m unittest -v
+      - name: Render offline card
+        if: inputs.mode == 'demo'
+        run: python bot.py --demo
+      - name: Prepare live draft without Telegram
+        if: inputs.mode == 'preview'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MIR_NO_CREDIT_FEEDS: ${{ vars.MIR_NO_CREDIT_FEEDS }}
+          RUN_MODE: preview
+        run: python bot.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mir-post-preview
+          path: previews/
+          retention-days: 7
 
-      - run: pip install -r requirements.txt
-
+  publish:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.MIR_AUTO_PUBLISH == 'true' &&
+      vars.MIR_NO_CREDIT_FEEDS != '' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          pip install -r requirements.txt
       - name: Run news bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          RUN_MODE: ${{ inputs.mode || 'publish' }}
+          MIR_NO_CREDIT_FEEDS: ${{ vars.MIR_NO_CREDIT_FEEDS }}
+          RUN_MODE: publish
         run: python bot.py
-
       - name: Save state
         if: always()
         run: |
           if [ -f state.json ]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add state.json
+            git add -- state.json
             if ! git diff --cached --quiet; then
               git commit -m 'Update news bot state'
               git push
