@@ -1,0 +1,41 @@
+name: Primary sources preflight
+on:
+  push:
+    branches: [test/primary-pilot-preflight-20261214]
+    paths: ['.github/workflows/primary-pilot-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Check Federal Register and Gemini without Telegram
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import sys
+          import bot
+          import primary_sources as p
+          try:
+              candidates = p.fetch_fr(p.current_day())
+              print(f"PRIMARY_FETCH verified_records={len(candidates)}")
+              if not candidates:
+                  sys.exit("No records to verify.")
+              result = bot.gemini(candidates[:4])
+              draft = bot.choose_post(result, candidates[:4])
+              print("PRIMARY_GEMINI draft_valid=" + ("true" if draft else "false"))
+          except RuntimeError as err:
+              sys.exit(str(err))
+          except Exception as err:
+              sys.exit(type(err).__name__)
+          PY
