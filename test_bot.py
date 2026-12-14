@@ -60,7 +60,7 @@ class NewsPostTest(unittest.TestCase):
 
     def test_preview_uses_no_telegram_and_does_not_start_trial(self):
         with tempfile.TemporaryDirectory() as d, patch.object(bot,"STATE",Path(d)/"state.json") as state:
-            with patch.dict(os.environ, {"RUN_MODE":"preview","MIR_NO_CREDIT_FEEDS":"BBC News"}, clear=True), \
+            with patch.dict(os.environ, {"RUN_MODE":"preview","MIR_NO_CREDIT_FEEDS":"BBC News","MIR_CONTENT_MODE":"rss"}, clear=True), \
                  patch.object(bot,"collect",return_value=[self.item]), patch.object(bot,"gemini",return_value=self.result), \
                  patch.object(bot,"telegram",side_effect=AssertionError):
                 bot.main(["--output-dir",d])
@@ -71,13 +71,13 @@ class NewsPostTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(bot,"STATE",Path(d)/"state.json") as state, \
              patch.object(bot,"collect",return_value=[self.item]), patch.object(bot,"gemini",return_value=self.result), \
              patch.object(bot,"telegram") as send, patch.object(bot.time,"time",return_value=2000):
-            with patch.dict(os.environ, {"RUN_MODE":"publish"}, clear=True):
+            with patch.dict(os.environ, {"RUN_MODE":"publish","MIR_CONTENT_MODE":"rss"}, clear=True):
                 with self.assertRaisesRegex(RuntimeError, "MIR_NO_CREDIT_FEEDS"):
                     bot.main([])
                 self.assertFalse(state.exists())
             initial = {"start":1000,"seen":[],"titles":[],"published":[],"day":"","count":0,"calls":0}
             state.write_text(json.dumps(initial))
-            with patch.dict(os.environ, {"RUN_MODE":"publish","MIR_NO_CREDIT_FEEDS":"BBC News"}, clear=True):
+            with patch.dict(os.environ, {"RUN_MODE":"publish","MIR_NO_CREDIT_FEEDS":"BBC News","MIR_CONTENT_MODE":"rss"}, clear=True):
                 bot.main([])
             send.assert_called_once()
             self.assertEqual(json.loads(state.read_text())["start"], 1000)
@@ -85,7 +85,7 @@ class NewsPostTest(unittest.TestCase):
     def test_expired_pilot_cannot_send(self):
         with tempfile.TemporaryDirectory() as d, patch.object(bot,"STATE",Path(d)/"state.json") as state, \
              patch.object(bot.time,"time",return_value=1+7*86400), \
-             patch.dict(os.environ, {"RUN_MODE":"publish","MIR_NO_CREDIT_FEEDS":"BBC News"}, clear=True), \
+             patch.dict(os.environ, {"RUN_MODE":"publish","MIR_NO_CREDIT_FEEDS":"BBC News","MIR_CONTENT_MODE":"rss"}, clear=True), \
              patch.object(bot,"collect",side_effect=AssertionError), patch.object(bot,"telegram",side_effect=AssertionError):
             state.write_text('{"start":1}')
             bot.main([])

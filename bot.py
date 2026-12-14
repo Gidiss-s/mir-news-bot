@@ -5,6 +5,7 @@ from difflib import SequenceMatcher
 import requests
 import feedparser
 from news_card import render_card, write_preview
+import primary_sources
 
 STATE = Path('state.json')
 MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
@@ -148,12 +149,27 @@ def choose_post(result, items):
     return item, title, caption
 
 
+def primary_draft(state, today):
+    rules, rates = primary_sources.candidates(state["seen"], today)
+    if rates:
+        title, caption = post_text(rates["title"], rates["body"])
+        return rates, title, caption
+    if rules and os.getenv("GEMINI_API_KEY"):
+        return choose_post(gemini(rules), rules)
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Мир, коротко: карточки новостей")
     parser.add_argument("--demo", action="store_true", help="Фиктивный пример без сети")
     parser.add_argument("--output-dir", default="previews")
+    parser.add_argument("--primary-preview", action="store_true", help="Предпросмотр из первичных данных без Telegram")
+    parser.add_argument("--effective-date", type=lambda s: datetime.strptime(s, "%Y-%m-%d").date(),
+                        help="Для предпросмотра: выбранная дата официальных курсов")
     args = parser.parse_args(argv)
-    mode = "demo" if args.demo else os.getenv('RUN_MODE','demo')
+    if args.effective_date and not args.primary_preview:
+        parser.error("--effective-date допускается только с --primary-preview")
+    mode = "demo" if args.demo else "preview" if args.primary_preview else os.getenv('RUN_MODE','demo')
     if mode == "demo":
         title, caption = post_text(DEMO_TITLE, DEMO_BODY)
         write_preview(args.output_dir, title, caption, demo=True)
@@ -161,31 +177,57 @@ def main(argv=None):
         return
     if mode not in {"preview", "publish"}:
         raise RuntimeError("Unknown RUN_MODE")
-    feeds = allowed_feeds(os.getenv("MIR_NO_CREDIT_FEEDS", ""))
+    profile = "primary" if args.primary_preview else os.getenv("MIR_CONTENT_MODE", "primary")
+    if profile not in {"primary", "rss"}:
+        raise RuntimeError("Unknown MIR_CONTENT_MODE")
+    feeds = allowed_feeds(os.getenv("MIR_NO_CREDIT_FEEDS", "")) if profile == "rss" else {}
     now=time.time(); day=datetime.now(timezone.utc).date().isoformat()
     s=json.loads(STATE.read_text(encoding='utf-8')) if STATE.exists() else {'start':None,'seen':[],'titles':[],'published':[],'day':'','count':0,'calls':0}
     if mode == 'preview':
-        items=collect(s,now,feeds)
-        if not items: print('No fresh items'); return
-        draft=choose_post(gemini(items), items)
+        if args.effective_date:
+            rates = primary_sources.fetch_cbr(args.effective_date, forecast=False)
+            if not rates or rates["id"] != f"cbr-fx-{args.effective_date.isoformat()}":
+                raise RuntimeError("На выбранную дату нет отдельного выпуска курсов")
+            title, caption = post_text(rates["title"], rates["body"])
+            draft = rates, title, caption
+        elif profile == "primary":
+            draft = primary_draft({**s, "seen":[]}, primary_sources.current_day())
+        else:
+            items=collect(s,now,feeds)
+            draft=choose_post(gemini(items), items) if items else None
         if draft:
             _, title, caption = draft
             write_preview(args.output_dir, title, caption)
             print('Preview generated; nothing sent.')
+        else:
+            print('No fresh items')
         return
     if s['start'] and now-s['start']>=7*86400: print('Trial finished'); return
     if not s['start']: s['start']=now
     if s['day']!=day: s.update(day=day,count=0,calls=0)
     save(s)
-    if s['count']>=20 or s['calls']>=24: print('Daily limit'); return
-    items=collect(s,now,feeds)
-    if not items: print('No fresh items'); return
-    s['calls']+=1; save(s)
-    draft=choose_post(gemini(items), items)
+    if s['count']>=20: print('Daily post limit'); return
+    if profile == "primary":
+        rules, rates = primary_sources.candidates(s["seen"], primary_sources.current_day())
+        if rates:
+            title, caption = post_text(rates["title"], rates["body"])
+            draft = rates, title, caption
+        elif rules and os.getenv("GEMINI_API_KEY") and s['calls'] < 24:
+            s['calls']+=1; save(s)
+            draft=choose_post(gemini(rules), rules)
+        else:
+            draft=None
+    else:
+        if s['calls']>=24: print('Daily model limit'); return
+        items=collect(s,now,feeds)
+        if not items: print('No fresh items'); return
+        s['calls']+=1; save(s)
+        draft=choose_post(gemini(items), items)
     if not draft:
         return
     item, title, caption = draft
-    if any(similar(title,t) for t in s['published']): print('Similar published story'); return
+    if not item["id"].startswith("cbr-fx-") and any(similar(title,t) for t in s['published']):
+        print('Similar published story'); return
     telegram(caption, render_card(title))
     s['seen'].append(item['id']); s['titles'].append(item['title']); s['published'].append(title); s['count']+=1
     save(s); print('Published:',title)
