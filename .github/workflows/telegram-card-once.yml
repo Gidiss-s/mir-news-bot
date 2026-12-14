@@ -1,0 +1,38 @@
+name: One test post to Mir
+
+on:
+  push:
+    branches:
+      - test/telegram-card-20261214
+    paths:
+      - '.github/workflows/telegram-card-once.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mir-one-card-20261214
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: github.ref == 'refs/heads/test/telegram-card-20261214' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          pip install -r requirements.txt
+      - run: python -m unittest -q
+      - name: Send the verified photo and caption once
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python send_one_telegram_card.py
