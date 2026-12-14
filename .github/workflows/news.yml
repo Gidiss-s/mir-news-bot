@@ -53,9 +53,8 @@ jobs:
   publish:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      vars.MIR_AUTO_PUBLISH == 'true' &&
-      (github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'))
+      ((github.event_name == 'schedule' && vars.MIR_AUTO_PUBLISH != 'false') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && vars.MIR_AUTO_PUBLISH == 'true'))
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -74,8 +73,10 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MIR_CONTENT_MODE: ${{ vars.MIR_CONTENT_MODE || 'primary' }}
-          MIR_NO_CREDIT_FEEDS: ${{ vars.MIR_NO_CREDIT_FEEDS }}
+          MIR_CONTENT_MODE: primary
+          MIR_EXISTING_PILOT_START: '1797183760.564746'
+          MIR_PILOT_END_UTC: '2026-12-20T17:42:40.564746+00:00'
+          MIR_ALREADY_SENT_IDS: 'cbr-fx-2026-12-15'
           RUN_MODE: publish
         run: python bot.py
       - name: Save state

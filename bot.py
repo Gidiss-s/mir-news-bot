@@ -82,12 +82,23 @@ def gemini(items):
               'не воображай позицию нападавшего и не сравнивай нападения по числу жертв. '
               'Не давай практических инструкций для причинения вреда. Записи: '
               +json.dumps([{k:x[k] for k in ("id","title","summary")} for x in items], ensure_ascii=False))
+    schema = {"type":"object","properties":{
+        "id":{"type":"string","enum":["skip", *(item["id"] for item in items)]},
+        "title":{"type":"string"}, "body":{"type":"string"}},
+        "required":["id","title","body"], "additionalProperties":False}
+    prompt += '\\nЕсли новость не подходит, верни {"id":"skip","title":"","body":""}.'
     r = requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent',
         headers={'x-goog-api-key':os.environ['GEMINI_API_KEY']},
-        json={'contents':[{'parts':[{'text':prompt}]}], 'generationConfig':{'responseMimeType':'application/json','temperature':0.2}}, timeout=60)
+        json={'contents':[{'parts':[{'text':prompt}]}], 'generationConfig':{'responseMimeType':'application/json','responseJsonSchema':schema,'temperature':0.2}}, timeout=60)
     d=api(r,'Gemini')
-    parts=d['candidates'][0]['content']['parts']
-    return json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
+    try:
+        parts=d['candidates'][0]['content']['parts']
+        result = json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        print('Model response skipped: invalid or blocked')
+        return {"skip":True}
+    return result if isinstance(result, dict) else {"skip":True}
+
 
 def telegram(caption, card):
     # A single multipart request creates one photo message with the text above.
@@ -135,12 +146,13 @@ def collect(s,now,feeds):
 def choose_post(result, items):
     if not isinstance(result, dict):
         raise RuntimeError('Invalid model response')
-    if result.get('skip') is True:
+    if result.get('skip') is True or result.get('id') == 'skip':
         print('No suitable story')
         return
     item=next((x for x in items if x['id']==result.get('id')),None)
     if item is None:
-        raise RuntimeError('Invalid model response')
+        print('Model response skipped: unknown item')
+        return
     try:
         title, caption = post_text(result.get('title'), result.get('body'))
     except ValueError:
@@ -157,6 +169,19 @@ def primary_draft(state, today):
     if rules and os.getenv("GEMINI_API_KEY"):
         return choose_post(gemini(rules), rules)
     return None
+
+
+def pilot_allowed(state, now):
+    expected = os.getenv("MIR_EXISTING_PILOT_START", "")
+    cap = os.getenv("MIR_PILOT_END_UTC", "")
+    started = state.get("start")
+    if expected and (not started or float(started) != float(expected)):
+        print("Trial skipped: original start missing or changed")
+        return False
+    if (started and now-float(started) >= 7*86400) or (cap and now >= datetime.fromisoformat(cap).timestamp()):
+        print("Trial finished")
+        return False
+    return True
 
 
 def main(argv=None):
@@ -202,13 +227,14 @@ def main(argv=None):
         else:
             print('No fresh items')
         return
-    if s['start'] and now-s['start']>=7*86400: print('Trial finished'); return
+    if not pilot_allowed(s, now): return
     if not s['start']: s['start']=now
     if s['day']!=day: s.update(day=day,count=0,calls=0)
     save(s)
     if s['count']>=20: print('Daily post limit'); return
     if profile == "primary":
-        rules, rates = primary_sources.candidates(s["seen"], primary_sources.current_day())
+        seen = set(s["seen"]) | set(os.getenv("MIR_ALREADY_SENT_IDS", "").split(","))
+        rules, rates = primary_sources.candidates(seen, primary_sources.current_day())
         if rates:
             title, caption = post_text(rates["title"], rates["body"])
             draft = rates, title, caption
@@ -228,6 +254,7 @@ def main(argv=None):
     item, title, caption = draft
     if not item["id"].startswith("cbr-fx-") and any(similar(title,t) for t in s['published']):
         print('Similar published story'); return
+    if not pilot_allowed(s, time.time()): return
     telegram(caption, render_card(title))
     s['seen'].append(item['id']); s['titles'].append(item['title']); s['published'].append(title); s['count']+=1
     save(s); print('Published:',title)
